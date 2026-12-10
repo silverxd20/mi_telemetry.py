@@ -187,7 +187,7 @@ esta aplicación Python de escritorio existente para que empiece a capturar
 errores y logs, sin refactorizar la lógica de negocio y con el diff mínimo.
 
 Contexto del paquete
-- Repo privado: https://github.com/silverxd20/mi_telemetry.py (tag v1.0.0)
+- Repo público: https://github.com/silverxd20/mi_telemetry.py (tag v1.0.0)
 - Hay dos modos:
   - normal: sin extras, solo logs locales, no necesita DSN;
   - con Sentry: extras `[sentry]` o `[full]`, requiere un DSN.
