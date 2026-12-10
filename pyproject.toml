@@ -34,9 +34,9 @@ full = ["sentry-sdk>=2", "pydantic>=1.10"]
 dev = ["pytest>=8", "build>=1.2", "twine>=5"]
 
 [project.urls]
-Homepage = "https://github.com/TU-USUARIO/leotelemetry"
-Repository = "https://github.com/TU-USUARIO/leotelemetry"
-Changelog = "https://github.com/TU-USUARIO/leotelemetry/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/silverxd20/mi_telemetry.py"
+Repository = "https://github.com/silverxd20/mi_telemetry.py"
+Changelog = "https://github.com/silverxd20/mi_telemetry.py/blob/main/CHANGELOG.md"
 
 [tool.setuptools.dynamic]
 version = { attr = "leotelemetry.__version__" }
