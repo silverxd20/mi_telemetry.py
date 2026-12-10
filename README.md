@@ -21,28 +21,102 @@ Además escribe logs rotativos en
 `%LOCALAPPDATA%\<app_name>\logs\app.log` y, si se indica un DSN, envía los
 errores a Sentry con datos personales y secretos sanitizados.
 
-## Instalación
+## Elegir versión
 
-El paquete vive en un repositorio privado de GitHub. Instálalo fijando una
-etiqueta (recomendado) o una rama:
+Hay dos formas de usar el paquete:
+
+| | **Normal** | **Con Sentry** |
+|---|---|---|
+| Dependencias | ninguna (solo stdlib) | `sentry-sdk` (+ `pydantic` con `[full]`) |
+| Dónde ves los errores | log local | log local + panel de Sentry |
+| ¿Necesita DSN? | no | sí |
+| Ideal para | una app en tu PC o en la del usuario | centralizar errores de varias apps o equipos |
+
+La versión normal sirve para diagnosticar errores en la máquina donde corre la
+app. La versión con Sentry añade el envío a la web de Sentry para verlos desde
+cualquier sitio. Requisitos: Python 3.10 o superior.
+
+## Instalación y puesta en marcha
+
+### Opción A: versión normal (solo logs locales)
+
+1. Instala el paquete:
 
 ```powershell
-# Núcleo (solo stdlib)
 pip install "leotelemetry @ git+https://github.com/silverxd20/mi_telemetry.py@v1.0.0"
+```
 
-# Con Sentry y validación de esquemas
+2. Inicialízalo al principio del programa, antes de crear la ventana y de
+   lanzar hilos:
+
+```python
+from leotelemetry import init_telemetry
+
+init_telemetry(app_name="MiApp", app_version="1.0.0")
+```
+
+3. Listo. Los errores se escriben en
+   `%LOCALAPPDATA%\MiApp\logs\app.log`. No hay que configurar ninguna clave,
+   cuenta ni conexión.
+
+### Opción B: versión con Sentry (logs + panel web)
+
+1. Instala el paquete con el extra de Sentry:
+
+```powershell
+# Solo Sentry
+pip install "leotelemetry[sentry] @ git+https://github.com/silverxd20/mi_telemetry.py@v1.0.0"
+
+# Sentry + pydantic para validar esquemas de API
 pip install "leotelemetry[full] @ git+https://github.com/silverxd20/mi_telemetry.py@v1.0.0"
 ```
 
-También puedes instalar desde un wheel descargado de *Releases*:
+2. Crea un proyecto en [sentry.io](https://sentry.io) con plataforma
+   **Python** y copia su **DSN**. También está en
+   **Settings → Projects → tu proyecto → Client Keys (DSN)**.
+   No necesitas ningún API key ni token: el DSN es lo único que usa la app.
+
+3. Define el DSN en una variable de entorno:
 
 ```powershell
+# Solo para la sesión actual de PowerShell
+$env:SENTRY_DSN = "https://<clave_publica>@o<org_id>.ingest.sentry.io/<project_id>"
+
+# O para tu usuario de Windows (abre una terminal nueva después)
+[Environment]::SetEnvironmentVariable("SENTRY_DSN", "https://...", "User")
+```
+
+4. Pásalo al inicializar. Si la variable no existe, la app sigue funcionando
+   solo con logs locales:
+
+```python
+import os
+from leotelemetry import init_telemetry
+
+init_telemetry(
+    app_name="MiApp",
+    app_version="1.0.0",
+    dsn=os.getenv("SENTRY_DSN"),
+    environment="production",
+)
+```
+
+5. Comprueba que llega: provoca un error controlado, abre **Issues** en Sentry
+   y verifica que aparece con `release=MiApp@1.0.0`.
+
+### Instalar desde un wheel (alternativa)
+
+Si descargas el wheel desde *Releases*, instálalo con el mismo criterio:
+
+```powershell
+# Normal
+pip install "leotelemetry-1.0.0-py3-none-any.whl"
+
+# Con Sentry (+ pydantic)
 pip install "leotelemetry-1.0.0-py3-none-any.whl[full]"
 ```
 
-Requisitos: Python 3.10 o superior. `sentry-sdk` y `pydantic` son opcionales.
-
-## Uso
+## Uso básico
 
 ```python
 import os
@@ -56,7 +130,7 @@ from leotelemetry import (
 init_telemetry(
     app_name="MiApp",
     app_version="1.0.0",
-    dsn=os.getenv("SENTRY_DSN"),      # opcional
+    dsn=os.getenv("SENTRY_DSN"),      # sin variable = modo normal
     environment="production",
     user_id=None,                      # opcional
 )
@@ -71,6 +145,10 @@ with request_context():               # genera y propaga un req_id
 def descargar(url: str) -> None:
     ...
 ```
+
+En la opción normal puedes omitir `dsn`, `environment` y `user_id`. En la
+opción con Sentry, `dsn` toma el valor de `SENTRY_DSN` y el resto se queda
+igual.
 
 ### Validar respuestas de API
 
@@ -110,7 +188,12 @@ errores y logs, sin refactorizar la lógica de negocio y con el diff mínimo.
 
 Contexto del paquete
 - Repo privado: https://github.com/silverxd20/mi_telemetry.py (tag v1.0.0)
-- Instalación:
+- Hay dos modos:
+  - normal: sin extras, solo logs locales, no necesita DSN;
+  - con Sentry: extras `[sentry]` o `[full]`, requiere un DSN.
+- Instalación normal:
+  pip install "leotelemetry @ git+https://github.com/silverxd20/mi_telemetry.py@v1.0.0"
+- Instalación con Sentry:
   pip install "leotelemetry[full] @ git+https://github.com/silverxd20/mi_telemetry.py@v1.0.0"
 - Import:
   from leotelemetry import (
@@ -133,14 +216,16 @@ Tu tarea
    PyQt/otro), hilos, asyncio, cliente HTTP (requests/httpx/otro), manejo
    actual de logging, configuración/secretos y empaquetado (PyInstaller/Nuitka).
 2. Añade la dependencia al gestor que ya use el proyecto (requirements.txt,
-   pyproject.toml, poetry, pipenv...). No añadas otras dependencias.
+   pyproject.toml, poetry, pipenv...). Instala sin extras si la app no usará
+   Sentry, o con `[sentry]`/`[full]` si sí. No añadas otras dependencias.
 3. Crea un único módulo de integración (por ejemplo `telemetry_setup.py`) con
    una función `setup_telemetry()` que:
    - llame a `init_telemetry` una sola vez y lo antes posible;
    - use el nombre y la versión reales de la app, sin duplicar la fuente de
      verdad;
    - lea el DSN de una variable de entorno existente o nueva, por ejemplo
-     `SENTRY_DSN`; NUNCA escribas el DSN en el código ni en el repo;
+     `SENTRY_DSN`, solo si la app usará Sentry; NUNCA escribas el DSN en el
+     código ni en el repo;
    - use `environment` de la configuración existente o "production";
    - active `console=True` solo si la app ya mostraba logs por consola;
    - si el proyecto ya configura logging con basicConfig o manejadores propios,
