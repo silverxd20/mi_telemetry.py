@@ -76,11 +76,11 @@ pip install "leotelemetry[full] @ git+https://github.com/silverxd20/mi_telemetry
    **Settings → Projects → tu proyecto → Client Keys (DSN)**.
    No necesitas ningún API key ni token: el DSN es lo único que usa la app.
 
-3. Define el DSN en una variable de entorno:
+3. Define el DSN en una variable de entorno (Crea en el editor de codigo un archivo .env):
 
 ```powershell
-# Solo para la sesión actual de PowerShell
-$env:SENTRY_DSN = "https://<clave_publica>@o<org_id>.ingest.sentry.io/<project_id>"
+# Colocar dentro del archivo .env y sustituir el url por el DNS que te da sentry.io
+SENTRY_DSN = "https://<clave_publica>@o<org_id>.ingest.sentry.io/<project_id>"
 
 # O para tu usuario de Windows (abre una terminal nueva después)
 [Environment]::SetEnvironmentVariable("SENTRY_DSN", "https://...", "User")
