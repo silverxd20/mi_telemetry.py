@@ -76,14 +76,22 @@ pip install "leotelemetry[full] @ git+https://github.com/silverxd20/mi_telemetry
    **Settings → Projects → tu proyecto → Client Keys (DSN)**.
    No necesitas ningún API key ni token: el DSN es lo único que usa la app.
 
-3. Define el DSN en una variable de entorno (Crea en el editor de codigo un archivo .env):
+3. Define el DSN en una variable de entorno. Puedes usar PowerShell o un
+   archivo `.env` que tu app cargue al arrancar (por ejemplo con
+   `python-dotenv`; `os.getenv` por sí solo no lee `.env`):
 
 ```powershell
-# Colocar dentro del archivo .env y sustituir el url por el DNS que te da sentry.io
-SENTRY_DSN = "https://<clave_publica>@o<org_id>.ingest.sentry.io/<project_id>"
+# Solo para la sesión actual de PowerShell
+$env:SENTRY_DSN = "https://<clave_publica>@o<org_id>.ingest.sentry.io/<project_id>"
 
 # O para tu usuario de Windows (abre una terminal nueva después)
 [Environment]::SetEnvironmentVariable("SENTRY_DSN", "https://...", "User")
+```
+
+Contenido del archivo `.env` (sin comillas ni `$env:`):
+
+```dotenv
+SENTRY_DSN=https://<clave_publica>@o<org_id>.ingest.sentry.io/<project_id>
 ```
 
 4. Pásalo al inicializar. Si la variable no existe, la app sigue funcionando
@@ -100,6 +108,9 @@ init_telemetry(
     environment="production",
 )
 ```
+
+Si usas un archivo `.env`, cárgalo antes de inicializar, por ejemplo con
+`from dotenv import load_dotenv; load_dotenv()`.
 
 5. Comprueba que llega: provoca un error controlado, abre **Issues** en Sentry
    y verifica que aparece con `release=MiApp@1.0.0`.
@@ -177,23 +188,97 @@ los hilos) para que un usuario te lo envíe sin instalar nada.
 
 ## Integrar en una app existente con un agente de IA
 
-Copia el siguiente prompt en tu agente (Claude Code, Cursor, Codex, OpenCode,
-etc.) con el repositorio de la app abierto. Si tu app usa otro nombre para la
-variable del DSN, ajústalo antes de enviarlo.
+Hay dos prompts según la versión que quieras instalar. Ambos le piden al agente
+instalar el paquete e integrarlo en la app. Copia solo el que corresponda en tu
+agente (Claude Code, Cursor, Codex, OpenCode, etc.) con el repositorio de la app
+abierto.
+
+### Prompt A: versión normal (solo logs locales)
+
+Úsalo si quieres capturar errores en la máquina donde corre la app, sin cuenta
+de Sentry ni dependencias extra.
 
 ```text
-Actúa como ingeniero de software senior. Integra el paquete `leotelemetry` en
-esta aplicación Python de escritorio existente para que empiece a capturar
-errores y logs, sin refactorizar la lógica de negocio y con el diff mínimo.
+Actúa como ingeniero de software senior. Instala e integra la versión NORMAL de
+`leotelemetry` en esta aplicación Python de escritorio existente. Quiero
+capturar errores y logs en local, sin Sentry, con el diff mínimo y sin
+refactorizar la lógica de negocio.
 
 Contexto del paquete
-- Repo público: https://github.com/silverxd20/mi_telemetry.py (tag v1.0.0)
-- Hay dos modos:
-  - normal: sin extras, solo logs locales, no necesita DSN;
-  - con Sentry: extras `[sentry]` o `[full]`, requiere un DSN.
-- Instalación normal:
+- Repo: https://github.com/silverxd20/mi_telemetry.py (tag v1.0.0)
+- Instalación (sin extras):
   pip install "leotelemetry @ git+https://github.com/silverxd20/mi_telemetry.py@v1.0.0"
-- Instalación con Sentry:
+- Import:
+  from leotelemetry import (
+      init_telemetry, request_context, monitor_bugs, report_bug,
+      attach_tkinter_hook, attach_asyncio_hook, capture_future_errors,
+      validate_api_response, export_diagnostics_zip,
+  )
+- init_telemetry(app_name, app_version, dsn=None, environment="production",
+  user_id=None, log_level=logging.INFO, *, console=False,
+  per_process_logs=False, hang_dump_interval=None)
+- En este modo NO pases `dsn` ni configures Sentry. Los logs van a
+  %LOCALAPPDATA%\<app_name>\logs\app.log.
+- Esta versión no incluye pydantic: usa `validate_api_response(resp)` sin
+  `schema`, salvo que la app ya tenga pydantic instalado.
+- init_telemetry es idempotente e instala los hooks globales, faulthandler y el
+  cierre por atexit.
+
+Tu tarea
+1. Inspecciona el repo antes de tocar nada: punto de entrada, nombre y versión
+   reales, UI (Tkinter/CustomTkinter/PyQt/otro), hilos, asyncio, cliente HTTP,
+   logging actual y empaquetado (PyInstaller/Nuitka).
+2. Añade `leotelemetry` sin extras al gestor de dependencias que ya use el
+   proyecto (requirements.txt, pyproject.toml, poetry, pipenv...).
+3. Crea un único módulo (por ejemplo `telemetry_setup.py`) con
+   `setup_telemetry()` que:
+   - llame a `init_telemetry` una sola vez y lo antes posible;
+   - use el nombre y la versión reales de la app;
+   - no pase `dsn` ni ninguna opción de Sentry;
+   - active `console=True` solo si la app ya mostraba logs por consola;
+   - elimine solo el logging duplicado (basicConfig o manejadores propios) y
+     conserve nombres y niveles de logger.
+4. Llama a `setup_telemetry()` antes de crear la ventana y de lanzar hilos.
+5. Integra los hooks, de forma idempotente:
+   - `attach_tkinter_hook(root)` tras crear el root;
+   - `attach_asyncio_hook(loop)` dentro del loop;
+   - `capture_future_errors` en los futures cuyo error hoy se pierde.
+6. Añade `@monitor_bugs` solo en entry points que atrapan y silencian errores.
+7. Usa `validate_api_response(resp)` en el parseo central de respuestas; si la
+   app acepta otros códigos, pásalos en `accepted_statuses`. No reescribas el
+   cliente HTTP.
+8. Envuelve los trabajos de fondo relevantes con `with request_context():`.
+   Los hilos no heredan el contexto: ábrelo dentro del hilo o pasa el id.
+9. Usa `report_bug(...)` solo en fallos silenciosos sin excepción y sin datos
+   personales ni secretos.
+10. Empaquetado: verifica que el ejecutable congelado arranca y escribe el log.
+11. Verifica: import, log creado, error controlado en callback/hilo, secretos no
+    filtrados y tests existentes pasando.
+12. Entrega lista de archivos, diff resumido, comandos y cómo revertir. No hagas
+    commit ni push salvo que se te pida.
+
+Restricciones
+- No cambies la lógica de negocio, la UI ni el comportamiento visible.
+- No borres ni renombres módulos existentes.
+- No hardcodees rutas absolutas ni secretos.
+- No instales nada más que `leotelemetry`.
+- Si falta información o el repo no es accesible, detente y pregunta.
+```
+
+### Prompt B: versión full (Sentry + pydantic)
+
+Úsalo si quieres logs locales, errores centralizados en Sentry y validación de
+esquemas de API con pydantic.
+
+```text
+Actúa como ingeniero de software senior. Instala e integra la versión FULL de
+`leotelemetry` en esta aplicación Python de escritorio existente. Quiero logs
+locales, envío de errores a Sentry y validación de respuestas de API con
+pydantic, con el diff mínimo y sin refactorizar la lógica de negocio.
+
+Contexto del paquete
+- Repo: https://github.com/silverxd20/mi_telemetry.py (tag v1.0.0)
+- Instalación (Sentry + pydantic):
   pip install "leotelemetry[full] @ git+https://github.com/silverxd20/mi_telemetry.py@v1.0.0"
 - Import:
   from leotelemetry import (
@@ -204,28 +289,31 @@ Contexto del paquete
 - init_telemetry(app_name, app_version, dsn=None, environment="production",
   user_id=None, log_level=logging.INFO, *, console=False,
   per_process_logs=False, hang_dump_interval=None)
-- init_telemetry es idempotente e instala los hooks globales, faulthandler y el
-  cierre por atexit. No hace falta llamar a shutdown_telemetry salvo en un
-  cierre explícito; llamarla dos veces es seguro.
+- Requiere un DSN de un proyecto de Sentry. NO hace falta API key ni token.
+- El DSN debe venir de una variable de entorno, por ejemplo `SENTRY_DSN`, o de
+  la configuración existente de la app. NUNCA lo escribas en el código ni en el
+  repo. Si no hay DSN disponible, deja `dsn=None` (modo local) y avisa al
+  usuario; no inventes uno.
 - Los logs van a %LOCALAPPDATA%\<app_name>\logs\app.log.
-- Sentry es opcional: si `dsn` es None o vacío, solo se escriben logs locales.
+- init_telemetry es idempotente e instala los hooks globales, faulthandler y el
+  cierre por atexit.
 
 Tu tarea
 1. Inspecciona el repo antes de tocar nada. Identifica: punto de entrada,
    nombre y versión reales de la app, framework de UI (Tkinter/CustomTkinter/
    PyQt/otro), hilos, asyncio, cliente HTTP (requests/httpx/otro), manejo
    actual de logging, configuración/secretos y empaquetado (PyInstaller/Nuitka).
-2. Añade la dependencia al gestor que ya use el proyecto (requirements.txt,
-   pyproject.toml, poetry, pipenv...). Instala sin extras si la app no usará
-   Sentry, o con `[sentry]`/`[full]` si sí. No añadas otras dependencias.
+2. Añade `leotelemetry[full]` al gestor de dependencias que ya use el proyecto
+   (requirements.txt, pyproject.toml, poetry, pipenv...). No añadas otras
+   dependencias.
 3. Crea un único módulo de integración (por ejemplo `telemetry_setup.py`) con
    una función `setup_telemetry()` que:
    - llame a `init_telemetry` una sola vez y lo antes posible;
    - use el nombre y la versión reales de la app, sin duplicar la fuente de
      verdad;
    - lea el DSN de una variable de entorno existente o nueva, por ejemplo
-     `SENTRY_DSN`, solo si la app usará Sentry; NUNCA escribas el DSN en el
-     código ni en el repo;
+     `SENTRY_DSN`, o de la configuración de la app; NUNCA escribas el DSN en
+     el código ni en el repo;
    - use `environment` de la configuración existente o "production";
    - active `console=True` solo si la app ya mostraba logs por consola;
    - si el proyecto ya configura logging con basicConfig o manejadores propios,
@@ -261,12 +349,13 @@ Tu tarea
 11. Verifica:
     - `python -c "import leotelemetry"` funciona;
     - arrancar la app crea %LOCALAPPDATA%\<app>\logs\app.log;
-    - un error controlado en un callback o hilo aparece en el log y, si hay
-      DSN, en Sentry;
-    - no se filtran secretos en el log;
+    - un error controlado en un callback o hilo aparece en el log y en
+      **Issues** de Sentry, con `release=<app>@<version>` y el `environment`;
+    - no se filtran secretos ni datos personales en el log ni en el evento;
     - la suite de tests existente sigue pasando.
 12. Al terminar, entrega: lista de archivos tocados, diff resumido, variables
-    de entorno necesarias, comandos para ejecutar/probar y cómo revertir. No
+    de entorno necesarias (incluido `SENTRY_DSN`), pasos para crear o configurar
+    el proyecto en Sentry, comandos para ejecutar/probar y cómo revertir. No
     hagas commit ni push salvo que se te pida.
 
 Restricciones
@@ -277,10 +366,13 @@ Restricciones
 - Si el repo no es accesible o falta información, detente y pregunta.
 ```
 
+Ambos prompts son autocontenidos: el A instala sin extras y el B instala
+`[full]`. Si quieres Sentry sin pydantic, cambia `[full]` por `[sentry]` en el
+prompt B y quita la parte de validación de esquemas.
+
 Si tu agente admite instrucciones más cortas, puedes recortar los puntos de
 verificación, pero mantén siempre: instalar fijando el tag, inicializar antes
-de la UI y los hilos, DSN por variable de entorno, y no tocar la lógica de
-negocio.
+de la UI y los hilos, y no tocar la lógica de negocio.
 
 ## Configuración avanzada
 
